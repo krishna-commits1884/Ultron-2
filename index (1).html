@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ultron</title>
+<style>
+body{margin:0;min-height:100vh;background:#0b0b0f;color:#eee;font:16px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:16px;padding:24px 12px;box-sizing:border-box}
+#orb{width:min(320px,90vw);aspect-ratio:1;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
+#orb canvas{width:100%;height:100%;display:block}
+#log{width:100%;max-width:520px;flex:1;overflow:auto}
+#log p{background:#17171f;padding:10px 14px;border-radius:10px;white-space:pre-wrap}
+#log p.me{background:#3a1216}
+a{color:#ff9a6a}
+form,details{width:100%;max-width:520px}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;padding:12px;border-radius:8px;border:1px solid #333;background:#17171f;color:#eee}
+form button,details button{padding:12px 16px;border:0;border-radius:8px;background:#c4101a;color:#fff}
+</style>
+</head>
+<body>
+<h1>ULTRON</h1>
+<button id="orb" aria-label="Tap to talk"><canvas id="c" width="640" height="640"></canvas></button>
+<button id="wake" type="button" style="padding:10px 16px;border-radius:8px;border:1px solid #c4101a;background:none;color:#eee">Wake word: OFF</button>
+<div id="status">Tap the orb and speak</div>
+<div id="log"></div>
+<form id="f"><input id="t" placeholder="Or type here"><button>Send</button></form>
+<details><summary>AI brain (optional)</summary>
+<p>Paste an OpenRouter key. It is saved in this browser only. Do not put your key inside this file or share it.</p>
+<form id="k"><input id="key" type="password" placeholder="sk-or-..."><button>Save</button></form>
+</details>
+<script>
+const $=id=>document.getElementById(id);
+const store={get(){try{return localStorage.getItem('orkey')||''}catch(e){return this.v||''}},set(v){this.v=v;try{localStorage.setItem('orkey',v)}catch(e){}}};
+const sites={youtube:'https://youtube.com',whatsapp:'https://web.whatsapp.com',gmail:'https://mail.google.com',google:'https://google.com',instagram:'https://instagram.com',spotify:'https://open.spotify.com',github:'https://github.com'};
+const history=[];
+
+if(window.speechSynthesis)speechSynthesis.getVoices();
+function show(text,me){const p=document.createElement('p');p.textContent=text;if(me)p.className='me';$('log').append(p);p.scrollIntoView();return p}
+let talk=0,ac,busyUntil=0,tapping=false;
+function unlock(){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;ac=ac||new A();ac.resume()}
+addEventListener('pointerdown',unlock);addEventListener('keydown',unlock);
+function hum(){if(!ac||ac.state!=='running')return 0;const t=ac.currentTime,g=ac.createGain();g.connect(ac.destination);
+  g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(.18,t+.25);g.gain.exponentialRampToValueAtTime(.001,t+.9);
+  for(const f of [55,57,110]){const o=ac.createOscillator();o.type='sawtooth';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*1.6,t+.9);o.connect(g);o.start(t);o.stop(t+.9)}
+  return 750}
+function say(text){show(text);if(window.speechSynthesis){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text),v=speechSynthesis.getVoices();
+    const male=v.find(x=>/^en/i.test(x.lang)&&/david|daniel|george|ravi|mark|\bmale/i.test(x.name));
+    if(male)u.voice=male;u.pitch=.3;u.rate=.88;const id=++talk,parts=text.match(/[^.!?]+[.!?]*/g)||[text];
+    busyUntil=Date.now()+2000+text.length*120;
+    const next=i=>{if(id!==talk)return;if(i>=parts.length){busyUntil=0;return}const p=new SpeechSynthesisUtterance(parts[i]);p.voice=u.voice;p.pitch=.2;p.rate=.82;p.onend=()=>setTimeout(()=>next(i+1),350);p.onerror=()=>{if(id===talk)busyUntil=0};speechSynthesis.speak(p)};
+    setTimeout(()=>next(0),hum())}}
+function open_(url){const w=window.open(url,'_blank');if(w){w.opener=null;return}
+  const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Tap here to open';show('').append(a)}
+
+async function handle(text){
+  text=text.trim();if(!text)return;
+  show(text,true);
+  const q=text.toLowerCase();
+  const site=Object.keys(sites).find(s=>q.includes('open '+s));
+  if(site){say('Opening '+site);return open_(sites[site])}
+  let m=q.match(/^(?:search|google) (?:for )?(.+)/);
+  if(m){say('Searching for '+m[1]);return open_('https://google.com/search?q='+encodeURIComponent(m[1]))}
+  m=q.match(/^play (.+)/);
+  if(m){say('Finding '+m[1]);return open_('https://youtube.com/results?search_query='+encodeURIComponent(m[1]))}
+  if(/\btime\b/.test(q)&&q.length<30)return say('It is '+new Date().toLocaleTimeString());
+  if(/\b(date|today)\b/.test(q)&&q.length<30)return say('Today is '+new Date().toDateString());
+
+  if(!store.get())return say('I can open apps, search, play, and tell the time. Add a key below so I can answer anything.');
+  $('status').textContent='Thinking...';
+  history.push({role:'user',content:text});
+  try{
+    const r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',
+      headers:{Authorization:'Bearer '+store.get(),'Content-Type':'application/json'},
+      body:JSON.stringify({model:'openrouter/free',messages:[{role:'system',content:'You are Ultron, an AI voice assistant with a calm, dramatic, dryly sarcastic personality. Be genuinely helpful and never hostile. Use your own words, not movie quotes. Answer in one to three short sentences, plain text.'},...history.slice(-10)]})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error?.message||r.status);
+    const answer=d.choices[0].message.content;
+    history.push({role:'assistant',content:answer});
+    say(answer);
+  }catch(e){history.pop();say('Sorry, the AI did not answer: '+e.message)}
+  $('status').textContent='Tap the orb and speak';
+}
+
+$('f').onsubmit=e=>{e.preventDefault();handle($('t').value);$('t').value=''};
+$('k').onsubmit=e=>{e.preventDefault();store.set($('key').value.trim());$('key').value='';say('Key saved')};
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$('orb').onclick=()=>{
+  if(tapping)return;
+  talk++;busyUntil=0;
+  if(!SR){$('status').textContent='Voice does not work in this browser. Use Chrome, or type.';return}
+  if(window.speechSynthesis)speechSynthesis.cancel();
+  tapping=true;if(wr){wr.abort();wr=null}
+  const rec=new SR();rec.lang='en-IN';
+  rec.onstart=()=>{$('orb').className='on';$('status').textContent='Listening...'};
+  rec.onresult=e=>handle(e.results[0][0].transcript);
+  rec.onerror=e=>$('status').textContent='Mic problem: '+e.error;
+  rec.onend=()=>{$('orb').className='';if($('status').textContent==='Listening...')$('status').textContent='Tap the orb and speak';tapping=false;listen()};
+  try{rec.start()}catch(e){tapping=false;listen()}
+};
+
+let wake=false,wr=null,awakeUntil=0;
+const name=/\b(ultron|altron|ultra on|ultran|ultroon)\b/i;
+function setWake(on){
+  if(on&&!SR){$('status').textContent='Wake word needs Chrome.';return}
+  wake=on;$('wake').textContent='Wake word: '+(on?'ON':'OFF');
+  if(on){$('status').textContent='Say "Hey Ultron"';listen()}else if(wr){wr.abort();wr=null;$('status').textContent='Tap the orb and speak'}
+}
+function listen(){
+  if(!wake||wr||tapping)return;
+  if(Date.now()<busyUntil||(window.speechSynthesis&&(speechSynthesis.speaking||speechSynthesis.pending))){setTimeout(listen,500);return}
+  const r=wr=new SR();r.lang='en-IN';
+  r.onresult=e=>{
+    const said=e.results[0][0].transcript,m=said.match(name);
+    if(m){const cmd=said.slice(m.index+m[0].length).replace(/^[\s,.!?]+/,'');
+      if(cmd){awakeUntil=0;handle(cmd)}else{awakeUntil=Date.now()+10000;say('Yes?')}}
+    else if(Date.now()<awakeUntil){awakeUntil=0;handle(said)}
+  };
+  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='audio-capture'){setWake(false);$('status').textContent='Mic blocked: '+e.error}};
+  r.onend=()=>{if(wr===r)wr=null;setTimeout(listen,900)};
+  try{r.start()}catch(e){wr=null}
+}
+$('wake').onclick=()=>{setWake(!wake);try{localStorage.setItem('wake',wake?'on':'off')}catch(e){}};
+let saved;try{saved=localStorage.getItem('wake')}catch(e){}
+if(SR&&saved!=='off')setWake(true);
+
+const c=$('c'),g=c.getContext('2d'),N=700,dots=[];
+for(let i=0;i<N;i++){const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.39996;dots.push([r*Math.cos(a),y,r*Math.sin(a)])}
+let energy=0,angle=0,last=0;
+function draw(ms){
+  const t=ms/1000,dt=Math.min(t-last,.05);last=t;
+  const listening=$('orb').className==='on',thinking=$('status').textContent==='Thinking...',speaking=window.speechSynthesis&&speechSynthesis.speaking;
+  const goal=speaking?1:listening?.7:thinking?.4:.08;
+  energy+=(goal-energy)*.08;
+  angle+=dt*(thinking?2.5:.4+energy);
+  const hue=thinking?35:listening?15:355;
+  g.clearRect(0,0,640,640);g.save();g.translate(320,320);g.globalCompositeOperation='lighter';
+  const glow=g.createRadialGradient(0,0,0,0,0,310);
+  glow.addColorStop(0,`hsla(${hue},100%,55%,${.35+energy*.3})`);glow.addColorStop(1,'hsla(0,100%,50%,0)');
+  g.fillStyle=glow;g.fillRect(-320,-320,640,640);
+  const ca=Math.cos(angle),sa=Math.sin(angle);
+  for(const [x,y,z] of dots){
+    const w=1+energy*.22*Math.sin(t*9+y*7+x*5);
+    const X=(x*ca-z*sa)*w,Z=(x*sa+z*ca)*w,d=(Z+1.4)/2.4;
+    g.fillStyle=`hsla(${hue},100%,${40+d*30}%,${.15+d*.7})`;
+    g.beginPath();g.arc(X*180,y*w*180,1+d*2.5,0,7);g.fill();
+  }
+  for(let i=0;i<3;i++){
+    g.save();g.rotate(i*1.05+t*(i%2?-.5:.35));
+    g.strokeStyle=`hsla(${hue+i*12},100%,60%,.6)`;g.lineWidth=3;g.setLineDash([120,40,20,40]);g.lineDashOffset=-t*(60+energy*200)*(i+1);
+    g.beginPath();g.ellipse(0,0,270,70+i*25,0,0,7);g.stroke();g.restore();
+  }
+  const core=45+energy*20*(1+Math.sin(t*12))/2+Math.sin(t*2)*4;
+  const cg=g.createRadialGradient(0,0,0,0,0,core*1.8);
+  cg.addColorStop(0,'#fff');cg.addColorStop(.35,`hsl(${hue+25},100%,60%)`);cg.addColorStop(1,'hsla(0,100%,40%,0)');
+  g.fillStyle=cg;g.beginPath();g.arc(0,0,core*1.8,0,7);g.fill();
+  g.restore();requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
